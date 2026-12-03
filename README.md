@@ -4,6 +4,87 @@ U2OS is a modular, API-first operating system for modern service businesses, bui
 
 Brand/site: **u2os.com**
 
+> Known limitations are listed in the [Limitations](#limitations) section below.
+
+> Naming note: this repository's package name and README title are "U2OS" because it predates the separate personal-agent repository [chrisrobison/u2os](https://github.com/chrisrobison/u2os), which is an unrelated codebase.
+
+## Status and verification
+
+- **Status:** working prototype. Source reviewed on 2026-12-02 (tenancy, auth, plugin loader, event bus, DB factory, transportation module).
+- **Tests run:** `npm test` (Node v22.22.0, npm 11.17.0, after `npm install`): 13 tests across 5 files, 13 pass, 0 fail. `npm run test:migrations`: "sqlite migration smoke: ok"; the Postgres smoke was skipped (no Postgres available).
+- **App run locally:** the server started on SQLite in local tenancy mode and loaded the `example-module`, `salon-module` and `transportation-module` capability packages; `/ready` returned ok; the Admin UI signed in and listed the bootstrap customer, instance and mapping.
+- **Not verified:** MySQL and Postgres at runtime, the hosted/hybrid tenancy modes, Docker, CI results, any deployment or production use.
+- **Observed gap:** the `/dashboard/` and `/app/` UIs sent no `Authorization` header in the version tested, so against the server they showed "Authentication required" and no records (see Screenshots). Only the Admin UI has a sign-in form.
+
+## Screenshots
+
+Captured from the running app (local SQLite, throwaway database created with `npm run db:init`, `npm run db:seed`; no real data).
+
+![Admin UI after signing in, showing the Customers section with the bootstrap customer, its details, and the Instances, Mappings and Schemas navigation counts](docs/screenshots/admin-customers.png)
+
+*Admin UI (`/admin/`) after signing in with the install admin account: the bootstrap "Default Customer" row and its record details.*
+
+![Dashboard UI at /dashboard/ with the table list on the left and the status message "Authentication required" because no bearer token is sent](docs/screenshots/dashboard-auth-required.png)
+
+*Dashboard UI (`/dashboard/`) as it behaves in the tested version: the table list renders but the data request is rejected with "Authentication required".*
+
+## Architecture
+
+```mermaid
+flowchart LR
+  REQ[HTTP request] --> TM[Tenant resolution middleware]
+  TM --> CP[(Control-plane store: customers, instances, domains)]
+  TM --> CTX[Request context + scoped DB proxy]
+  CTX --> AUTH[Bearer JWT auth + role checks]
+  AUTH --> ENT[Generic entity CRUD router]
+  AUTH --> PKG[Capability package routers /api/modules/*]
+  PKG --> PL[Plugin loader: manifest permissions]
+  PL --> DBP[Permission-guarded DB proxy]
+  PL --> EBP[Permission-guarded event bus proxy]
+  ENT --> TDB[(Per-tenant database: SQLite / MySQL / Postgres)]
+  DBP --> TDB
+  EBP --> EB[Per-tenant sequenced event bus]
+  ENT --> EB
+  EB --> WS[WebSocket gateway /ws/events with replay]
+```
+
+This diagram is drawn from the order of middleware and routers in `core/server.js` and from `core/pluginLoader.js`. The event replay window is in memory per process.
+
+## Quick start
+
+Commands below were run successfully on Node v22.22.0 / npm 11.17.0 using SQLite. Environment values were passed as shell variables and database files were placed outside the repository; `AUTH_JWT_SECRET` must be 32 or more characters.
+
+```bash
+npm install
+export DB_CLIENT=sqlite DB_FILE=/tmp/u2os.sqlite CONTROL_DB_CLIENT=sqlite CONTROL_DB_FILE=/tmp/u2os-control.sqlite \
+       TENANCY_MODE=local AUTH_JWT_SECRET='<a random string of 32+ characters>' PORT=3010
+npm run db:init
+npm run auth:create-owner -- --email owner@example.com --password '<choose a password>' --name 'Owner User'
+npm run db:seed        # optional sample data
+npm run start          # then open http://127.0.0.1:3010/admin/
+```
+
+Replace the bootstrap admin password (`ADMIN_BOOTSTRAP_PASSWORD`) before exposing the server anywhere. Docker (`docker compose up`) was not run.
+
+## Tests
+
+```bash
+npm test                     # node --test: 13 tests, 13 pass
+npm run test:migrations      # sqlite: ok; postgres: skipped without a Postgres server
+```
+
+`npm install` is required first (the integration, realtime gateway and bridge tests need `express`, `ws` and `sqlite3`).
+
+## Limitations
+
+- The core-modules (invoices, payments, products, customers, users) are manifest-only scaffolds; no payment processing exists.
+- Of the 11 vertical solution definitions in `config/solutions`, only salon and transportation have backing modules.
+- The transportation "dispatch snapshot" job and event subscribers only log counts and ids; there are no notifications, GPS telemetry, route optimisation or customer portal.
+- Signing is HS256 with a single shared secret; no refresh tokens, revocation list or SSO.
+- The event replay window is in memory per process; no multi-node fan-out.
+- Per-tenant SQLite files under `data/tenants` are committed sample data and should not ship in a template repository.
+- The dashboard and app UIs do not authenticate against the API in the tested version (see Status and verification).
+
 ## What is included
 
 - Core kernel (`/core`) with:
